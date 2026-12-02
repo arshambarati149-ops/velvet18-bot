@@ -10,7 +10,9 @@ from telegram.ext import (
     Application,
     CommandHandler,
     CallbackQueryHandler,
+    MessageHandler,
     ContextTypes,
+    filters,
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -46,39 +48,47 @@ def main_menu():
 
 def back_menu():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="menu")]
+        [
+            InlineKeyboardButton(
+                "🔙 بازگشت به منوی اصلی",
+                callback_data="menu",
+            )
+        ]
     ])
 
 
 SECTIONS = {
     "members": (
         "👥 مدیریت اعضای کانال\n\n"
-        "در این بخش امکانات مدیریت کاربران کانال قرار می‌گیرد."
+        "امکانات مدیریت کاربران کانال در این بخش قرار می‌گیرد."
     ),
     "post": (
         "📤 ارسال پست\n\n"
-        "در این بخش می‌توانی پیام‌ها و محتوای مجاز کانال را منتشر کنی."
+        "امکانات آماده‌سازی و انتشار پست در این بخش قرار می‌گیرد."
     ),
     "schedule": (
         "🗓 زمان‌بندی پست\n\n"
-        "در این بخش می‌توانی زمان انتشار پست‌ها را تعیین و مدیریت کنی."
+        "امکانات زمان‌بندی انتشار پست‌ها در این بخش قرار می‌گیرد."
     ),
     "stats": (
         "📊 آمار کانال\n\n"
-        "در این بخش آمار قابل‌دسترسی کانال نمایش داده می‌شود."
+        "آمار قابل‌دسترسی کانال در این بخش نمایش داده می‌شود."
     ),
     "security": (
         "🛡 امنیت کانال\n\n"
-        "در این بخش تنظیمات امنیتی و گزارش فعالیت‌های مدیریتی قرار می‌گیرد."
+        "تنظیمات امنیتی در این بخش قرار می‌گیرد."
     ),
     "settings": (
         "⚙️ تنظیمات ربات\n\n"
-        "در این بخش تنظیمات و وضعیت ربات مدیریت می‌شود."
+        "تنظیمات ربات در این بخش قرار می‌گیرد."
     ),
 }
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     if not is_admin(update):
         await update.effective_message.reply_text(
             "⛔ شما اجازه دسترسی به پنل مدیریت را ندارید."
@@ -123,6 +133,39 @@ async def button_handler(
         )
 
 
+async def handle_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not is_admin(update):
+        return
+
+    message = update.effective_message
+
+    if message is None:
+        return
+
+    origin = message.forward_origin
+
+    if origin is None or origin.type != "channel":
+        await message.reply_text(
+            "📩 لطفاً یک پیام را مستقیماً از کانال VELVET 18 "
+            "برای من فوروارد کن."
+        )
+        return
+
+    channel = origin.chat
+
+    await message.reply_text(
+        "✅ اطلاعات کانال دریافت شد!\n\n"
+        f"📛 نام کانال: {channel.title}\n"
+        f"🆔 شناسه عددی کانال:\n"
+        f"`{channel.id}`\n\n"
+        "این شناسه را برای مرحله بعد نگه می‌داریم.",
+        parse_mode="Markdown",
+    )
+
+
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is not set")
@@ -140,6 +183,12 @@ def main():
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(button_handler))
+    app.add_handler(
+        MessageHandler(
+            filters.ALL & ~filters.COMMAND,
+            handle_message,
+        )
+    )
 
     app.run_webhook(
         listen="0.0.0.0",
