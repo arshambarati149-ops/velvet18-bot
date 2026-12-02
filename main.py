@@ -1,10 +1,15 @@
 
 import os
 
-from telegram import Update
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 from telegram.ext import (
     Application,
     CommandHandler,
+    CallbackQueryHandler,
     ContextTypes,
 )
 
@@ -21,10 +26,59 @@ def is_admin(update: Update) -> bool:
     return user is not None and str(user.id) == ADMIN_ID
 
 
-async def start(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+def main_menu():
+    keyboard = [
+        [
+            InlineKeyboardButton("👥 مدیریت اعضا", callback_data="members"),
+            InlineKeyboardButton("📤 ارسال پست", callback_data="post"),
+        ],
+        [
+            InlineKeyboardButton("🗓 زمان‌بندی پست", callback_data="schedule"),
+            InlineKeyboardButton("📊 آمار کانال", callback_data="stats"),
+        ],
+        [
+            InlineKeyboardButton("🛡 امنیت کانال", callback_data="security"),
+            InlineKeyboardButton("⚙️ تنظیمات ربات", callback_data="settings"),
+        ],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def back_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="menu")]
+    ])
+
+
+SECTIONS = {
+    "members": (
+        "👥 مدیریت اعضای کانال\n\n"
+        "در این بخش امکانات مدیریت کاربران کانال قرار می‌گیرد."
+    ),
+    "post": (
+        "📤 ارسال پست\n\n"
+        "در این بخش می‌توانی پیام‌ها و محتوای مجاز کانال را منتشر کنی."
+    ),
+    "schedule": (
+        "🗓 زمان‌بندی پست\n\n"
+        "در این بخش می‌توانی زمان انتشار پست‌ها را تعیین و مدیریت کنی."
+    ),
+    "stats": (
+        "📊 آمار کانال\n\n"
+        "در این بخش آمار قابل‌دسترسی کانال نمایش داده می‌شود."
+    ),
+    "security": (
+        "🛡 امنیت کانال\n\n"
+        "در این بخش تنظیمات امنیتی و گزارش فعالیت‌های مدیریتی قرار می‌گیرد."
+    ),
+    "settings": (
+        "⚙️ تنظیمات ربات\n\n"
+        "در این بخش تنظیمات و وضعیت ربات مدیریت می‌شود."
+    ),
+}
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         await update.effective_message.reply_text(
             "⛔ شما اجازه دسترسی به پنل مدیریت را ندارید."
@@ -33,10 +87,40 @@ async def start(
 
     await update.effective_message.reply_text(
         "سلام مدیر عزیز! 👋❤️\n\n"
-        "به پنل مدیریت VELVET 18 خوش اومدی.\n\n"
-        "🔐 هویت مدیر با موفقیت تأیید شد.\n"
-        "پنل مدیریت در حال آماده‌سازی است."
+        "به پنل مدیریت VELVET 18 خوش اومدی.\n"
+        "یکی از بخش‌های زیر رو انتخاب کن:",
+        reply_markup=main_menu(),
     )
+
+
+async def button_handler(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+
+    if not is_admin(update):
+        await query.answer(
+            "⛔ شما اجازه دسترسی ندارید.",
+            show_alert=True,
+        )
+        return
+
+    await query.answer()
+
+    if query.data == "menu":
+        await query.edit_message_text(
+            "❤️ پنل مدیریت VELVET 18\n\n"
+            "یکی از بخش‌های زیر رو انتخاب کن:",
+            reply_markup=main_menu(),
+        )
+        return
+
+    if query.data in SECTIONS:
+        await query.edit_message_text(
+            SECTIONS[query.data],
+            reply_markup=back_menu(),
+        )
 
 
 def main():
@@ -55,6 +139,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(button_handler))
 
     app.run_webhook(
         listen="0.0.0.0",
