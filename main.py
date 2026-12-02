@@ -6,6 +6,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
 )
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -19,6 +20,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 RENDER_EXTERNAL_URL = os.getenv("RENDER_EXTERNAL_URL")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
 
 WEBHOOK_PATH = "velvet18-webhook"
 
@@ -57,6 +59,27 @@ def back_menu():
     ])
 
 
+def preview_menu():
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ تأیید و انتشار",
+                callback_data="publish",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "✏️ ویرایش محتوا",
+                callback_data="edit",
+            ),
+            InlineKeyboardButton(
+                "❌ لغو",
+                callback_data="cancel",
+            ),
+        ],
+    ])
+
+
 SECTIONS = {
     "members": (
         "👥 مدیریت اعضای کانال\n\n"
@@ -64,7 +87,8 @@ SECTIONS = {
     ),
     "post": (
         "📤 ارسال پست\n\n"
-        "امکانات آماده‌سازی و انتشار پست در این بخش قرار می‌گیرد."
+        "حالا متن، عکس یا ویدئوی موردنظرت رو بفرست.\n\n"
+        "قبل از انتشار، پیش‌نمایش می‌بینی و خودت تأیید می‌کنی."
     ),
     "schedule": (
         "🗓 زمان‌بندی پست\n\n"
@@ -116,9 +140,86 @@ async def button_handler(
         )
         return
 
+    data = query.data
+
+    if data in ("publish", "edit", "cancel"):
+        draft = context.user_data.get("draft")
+
+        if (
+            not draft
+            or query.message is None
+            or query.message.message_id != draft["preview_message_id"]
+        ):
+            await query.answer(
+                "این پیش‌نویس دیگر فعال نیست.",
+                show_alert=True,
+            )
+            return
+
+        if data == "publish":
+            if draft.get("status") == "publishing":
+                await query.answer("در حال انتشار است.")
+                return
+
+            draft["status"] = "publishing"
+            await query.answer("در حال انتشار...")
+
+            try:
+                await context.bot.copy_message(
+                    chat_id=int(CHANNEL_ID),
+                    from_chat_id=draft["source_chat_id"],
+                    message_id=draft["source_message_id"],
+                )
+
+            except TelegramError:
+                draft["status"] = "pending"
+                await query.message.reply_text(
+                    "❌ انتشار انجام نشد.\n"
+                    "دسترسی ربات به کانال و تنظیمات را بررسی کن."
+                )
+                return
+
+            context.user_data.pop("draft", None)
+            context.user_data.pop("awaiting_edit", None)
+
+            await query.edit_message_reply_markup(
+                reply_markup=None
+            )
+            await query.message.reply_text(
+                "✅ پست با موفقیت در کانال VELVET 18 منتشر شد."
+            )
+            return
+
+        if data == "edit":
+            context.user_data["awaiting_edit"] = True
+
+            await query.answer()
+            await query.edit_message_reply_markup(
+                reply_markup=None
+            )
+            await query.message.reply_text(
+                "✏️ محتوای جدید رو بفرست.\n\n"
+                "متن، عکس یا ویدئوی جایگزین رو ارسال کن "
+                "تا پیش‌نمایش جدید ساخته بشه."
+            )
+            return
+
+        if data == "cancel":
+            context.user_data.pop("draft", None)
+            context.user_data.pop("awaiting_edit", None)
+
+            await query.answer("پیش‌نویس لغو شد.")
+            await query.edit_message_reply_markup(
+                reply_markup=None
+            )
+            await query.message.reply_text(
+                "❌ پیش‌نویس لغو شد و چیزی منتشر نشد."
+            )
+            return
+
     await query.answer()
 
-    if query.data == "menu":
+    if data == "menu":
         await query.edit_message_text(
             "❤️ پنل مدیریت VELVET 18\n\n"
             "یکی از بخش‌های زیر رو انتخاب کن:",
@@ -126,11 +227,19 @@ async def button_handler(
         )
         return
 
-    if query.data in SECTIONS:
+    if data in SECTIONS:
         await query.edit_message_text(
-            SECTIONS[query.data],
+            SECTIONS[data],
             reply_markup=back_menu(),
         )
+
+
+def supported_content(message) -> bool:
+    return (
+        message.text is not None
+        or bool(message.photo)
+        or message.video is not None
+    )
 
 
 async def handle_message(
@@ -145,25 +254,65 @@ async def handle_message(
     if message is None:
         return
 
-    origin = message.forward_origin
-
-    if origin is None or origin.type != "channel":
+    if not supported_content(message):
         await message.reply_text(
-            "📩 لطفاً یک پیام را مستقیماً از کانال VELVET 18 "
-            "برای من فوروارد کن."
+            "⚠️ فعلاً فقط متن، عکس و ویدئو پشتیبانی می‌شه."
         )
         return
 
-    channel = origin.chat
+    draft = context.user_data.get("draft")
+    awaiting_edit = context.user_data.get("awaiting_edit", False)
 
-    await message.reply_text(
-        "✅ اطلاعات کانال دریافت شد!\n\n"
-        f"📛 نام کانال: {channel.title}\n"
-        f"🆔 شناسه عددی کانال:\n"
-        f"`{channel.id}`\n\n"
-        "این شناسه را برای مرحله بعد نگه می‌داریم.",
-        parse_mode="Markdown",
-    )
+    if draft and draft.get("status") == "publishing":
+        await message.reply_text(
+            "⏳ انتشار پیش‌نویس قبلی در حال انجامه."
+        )
+        return
+
+    if draft and not awaiting_edit:
+        await message.reply_text(
+            "⚠️ یک پیش‌نویس فعال داری.\n"
+            "اول اون رو منتشر یا لغو کن."
+        )
+        return
+
+    if awaiting_edit and not draft:
+        context.user_data.pop("awaiting_edit", None)
+        awaiting_edit = False
+
+    new_draft = {
+        "source_chat_id": message.chat_id,
+        "source_message_id": message.message_id,
+        "status": "pending",
+    }
+
+    try:
+        if awaiting_edit and draft:
+            try:
+                await context.bot.delete_message(
+                    chat_id=message.chat_id,
+                    message_id=draft["preview_message_id"],
+                )
+            except TelegramError:
+                pass
+
+        preview = await context.bot.copy_message(
+            chat_id=message.chat_id,
+            from_chat_id=message.chat_id,
+            message_id=message.message_id,
+            reply_markup=preview_menu(),
+        )
+
+    except TelegramError:
+        await message.reply_text(
+            "❌ ساخت پیش‌نمایش ناموفق بود. دوباره تلاش کن."
+        )
+        return
+
+    new_draft["preview_message_id"] = preview.message_id
+
+    context.user_data["draft"] = new_draft
+    context.user_data["awaiting_edit"] = False
 
 
 def main():
@@ -178,6 +327,9 @@ def main():
 
     if not ADMIN_ID.isdigit():
         raise RuntimeError("ADMIN_ID is invalid or missing")
+
+    if not CHANNEL_ID.lstrip("-").isdigit():
+        raise RuntimeError("CHANNEL_ID is invalid or missing")
 
     app = Application.builder().token(BOT_TOKEN).build()
 
