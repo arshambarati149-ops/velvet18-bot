@@ -1,5 +1,6 @@
 
 import os
+import logging
 
 from telegram import (
     Update,
@@ -15,6 +16,13 @@ from telegram.ext import (
     ContextTypes,
     filters,
 )
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+
+logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 RENDER_EXTERNAL_URL = os.getenv("RENDER_EXTERNAL_URL")
@@ -171,11 +179,14 @@ async def button_handler(
                     message_id=draft["source_message_id"],
                 )
 
-            except TelegramError:
+            except TelegramError as e:
+                logger.exception("VELVET BOT PUBLISH FAILED")
                 draft["status"] = "pending"
+
                 await query.message.reply_text(
-                    "❌ انتشار انجام نشد.\n"
-                    "دسترسی ربات به کانال و تنظیمات را بررسی کن."
+                    "❌ انتشار انجام نشد.\n\n"
+                    "جزئیات خطا:\n"
+                    f"{str(e)[:1000]}"
                 )
                 return
 
@@ -294,7 +305,10 @@ async def handle_message(
                     message_id=draft["preview_message_id"],
                 )
             except TelegramError:
-                pass
+                logger.warning(
+                    "Could not delete old preview message.",
+                    exc_info=True,
+                )
 
         preview = await context.bot.copy_message(
             chat_id=message.chat_id,
@@ -304,6 +318,7 @@ async def handle_message(
         )
 
     except TelegramError:
+        logger.exception("VELVET BOT PREVIEW FAILED")
         await message.reply_text(
             "❌ ساخت پیش‌نمایش ناموفق بود. دوباره تلاش کن."
         )
